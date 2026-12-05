@@ -142,15 +142,20 @@ def _ccc_rep(m):
 def link_catechism(html):
     return _walk(html, lambda part: CCC_REF.sub(_ccc_rep, part))
 
-def external_links(html):
-    """Every link in a page's main body opens in a new tab (Fr. John, Oct 26), except links within the page
-    and mail links. Breadcrumbs, the navigation and the footer are built separately and keep the same tab."""
+def external_links(html, slug=""):
+    """The link rule (Fr. John, 4 Dec 2026, replacing the rule of 26 Oct).
+
+    NEW TAB: every external link, and every link in the body that takes the reader off this page.
+    SAME TAB: the navigation, the footer, the breadcrumbs, the Continue cards and anything else
+    built as a card, any anchor that only moves within this page, and mail links. The reader who
+    clicks a card means to go there; the reader who clicks a reference in the prose does not."""
     def fix(m):
-        tag, href = m.group(0), m.group(1)
-        if "target=" in tag or href.startswith(("#", "mailto:")):
+        tag, attrs, href = m.group(0), m.group(1), m.group(2)
+        same_page = href.startswith("#") or href.split("#")[0].strip("/") == slug
+        if "target=" in attrs or 'class="card' in attrs or href.startswith("mailto:") or same_page:
             return tag
         return tag[:-1] + ' target="_blank" rel="noopener">'
-    return re.sub(r'<a [^>]*?href="([^"]*)"[^>]*>', fix, html)
+    return re.sub(r'<a ([^>]*?href="([^"]*)"[^>]*)>', fix, html)
 
 MD = markdown.Markdown(extensions=["tables", "attr_list", "md_in_html", "sane_lists"])
 
@@ -158,7 +163,7 @@ def render_body(slug, meta, md_text):
     MD.reset()
     body = MD.convert(shortcodes(md_text))
     body = re.sub(r"<table>", '<div class="table-wrap"><table>', body).replace("</table>", "</table></div>")
-    body = external_links(link_catechism(link_scripture(body.replace("<!--EMAIL-->", email_html()))))
+    body = external_links(link_catechism(link_scripture(body.replace("<!--EMAIL-->", email_html()))), slug)
     hero = f'<section class="hero"><div class="wrap">\n'
     if meta.get("kicker"):
         hero += f'<p class="kicker">{meta["kicker"]}</p>\n'
@@ -172,7 +177,10 @@ def render_body(slug, meta, md_text):
         crumbs = f'<p class="crumbs">{" › ".join(parts)}</p>\n'
     review = ""
     if meta.get("reviewed"):
-        review = f'<p class="review-line">{reviewed_mark(meta)} <a class="review-how" href="/how-this-site-is-made" target="_blank" rel="noopener">How this site is made</a></p>\n'
+        # The reader does not mean to leave the page, only to learn how the site is made (Fr. John,
+        # 30 Nov) -- except on that page itself, where the link goes nowhere.
+        tab = "" if slug == "how-this-site-is-made" else ' target="_blank" rel="noopener"'
+        review = f'<p class="review-line">{reviewed_mark(meta)} <a class="review-how" href="/how-this-site-is-made"{tab}>How this site is made</a></p>\n'
     elif slug not in ("404",):
         review = '<p class="review-line"><span class="draft-mark">Draft · awaiting Fr. John\'s review</span></p>\n'
     width = "wrap" if meta.get("wide") else "wrap narrow"
