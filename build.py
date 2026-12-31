@@ -293,6 +293,20 @@ RewriteCond %{HTTP_HOST} ^www\\. [NC]
 RewriteRule ^ https://@DOMAIN@%{REQUEST_URI} [L,R=301]
 """.replace("@DOMAIN@", DOMAIN)
 
+# Sitemap dates. lastmod.json keeps, for each page, a fingerprint of its source file and the date that source
+# last changed, so a publish re-dates only the pages whose text changed, not every page every time.
+LASTMOD = ROOT / "lastmod.json"
+
+def lastmod_dates(sources):
+    old = json.loads(LASTMOD.read_text()) if LASTMOD.exists() else {}
+    new = {}
+    for f in sources:
+        sha = hashlib.md5(f.read_bytes()).hexdigest()
+        was = old.get(f.stem, {})
+        new[f.stem] = {"sha": sha, "date": was["date"] if was.get("sha") == sha else TODAY}
+    LASTMOD.write_text(json.dumps(new, indent=1, sort_keys=True) + "\n")
+    return {slug: v["date"] for slug, v in new.items()}
+
 def main():
     for d in (DIST, PREV):
         if d.exists():
@@ -301,7 +315,9 @@ def main():
         for f in (ROOT / "assets").iterdir():
             shutil.copy(f, d / "assets" / f.name)
     urls = []
-    for f in sorted(SRC.glob("*.md")):
+    sources = sorted(SRC.glob("*.md"))
+    dates = lastmod_dates(sources)
+    for f in sources:
         text = f.read_text()
         m = re.match(r"<!--(\{.*?\})-->\n", text, re.S)
         meta = json.loads(m.group(1))
@@ -309,14 +325,14 @@ def main():
         (DIST / f"{f.stem}.html").write_text(html)
         (PREV / f"{f.stem}.html").write_text(to_preview(html))
         if f.stem != "404":
-            urls.append("/" if f.stem == "index" else f"/{f.stem}")
+            urls.append(("/" if f.stem == "index" else f"/{f.stem}", dates[f.stem]))
     (DIST / "sitemap.xml").write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
-        "".join(f"  <url><loc>{SITE}{u}</loc><lastmod>{TODAY}</lastmod></url>\n" for u in urls) + "</urlset>\n")
+        "".join(f"  <url><loc>{SITE}{u}</loc><lastmod>{d}</lastmod></url>\n" for u, d in urls) + "</urlset>\n")
     (DIST / "robots.txt").write_text("User-agent: *\nDisallow: /\n" if PRELAUNCH
                                      else f"User-agent: *\nAllow: /\nSitemap: {SITE}/sitemap.xml\n")
     (DIST / ".htaccess").write_text(HTACCESS.replace("@REDIRECT@", "" if PRELAUNCH else HTACCESS_REDIRECT))
-    print("built", len(urls), "pages:", ", ".join(urls))
+    print("built", len(urls), "pages:", ", ".join(u for u, _ in urls))
 
 if __name__ == "__main__":
     main()
